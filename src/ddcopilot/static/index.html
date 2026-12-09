@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Due Diligence Copilot · UK companies</title>
+<style>
+  :root { --ink:#1b2430; --muted:#5b6675; --line:#e3e7ec; --bg:#f7f8fa; --card:#fff; --accent:#1f4e79;
+          --high:#b42318; --medium:#b54708; --low:#475467; --info:#667085; --ok:#067647; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--card); border-bottom:1px solid var(--line); }
+  .wrap { max-width:960px; margin:0 auto; padding:20px; }
+  h1 { font-size:20px; margin:0; } h1 span { color:var(--muted); font-weight:400; }
+  .search { display:flex; gap:8px; margin-top:14px; }
+  input { flex:1; padding:11px 14px; font-size:15px; border:1px solid var(--line); border-radius:8px; }
+  button { padding:11px 18px; font-size:15px; border:0; border-radius:8px; background:var(--accent); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:wait; }
+  .banner { margin-top:10px; font-size:13px; color:var(--muted); }
+  .results button { display:block; width:100%; text-align:left; background:var(--card); color:var(--ink);
+                    border:1px solid var(--line); margin-top:6px; }
+  .results button small { color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin-top:16px; }
+  .top { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; align-items:baseline; }
+  .rating { font-weight:600; padding:4px 10px; border-radius:999px; font-size:14px; }
+  .r-high { background:#fee4e2; color:var(--high); } .r-elev { background:#fef0c7; color:var(--medium); }
+  .r-some { background:#fef7e6; color:var(--medium); } .r-ok { background:#dcfae6; color:var(--ok); }
+  .muted { color:var(--muted); font-size:13px; }
+  .flag { display:flex; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+  .flag:first-child { border-top:0; }
+  .sev { min-width:66px; font-size:12px; font-weight:600; text-transform:uppercase; padding-top:2px; }
+  .sev-high { color:var(--high); } .sev-medium { color:var(--medium); } .sev-low { color:var(--low); } .sev-info { color:var(--info); }
+  .flag:target { background:#f0f5fb; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:right; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th:first-child, td:first-child { text-align:left; }
+  .neg { color:var(--high); }
+  .narrative p { margin:0 0 10px; }
+  a.cite { font-size:12px; text-decoration:none; color:var(--accent); background:#eef3f9; padding:0 4px; border-radius:4px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  .err { color:var(--high); }
+  footer { color:var(--muted); font-size:12px; padding:30px 20px; text-align:center; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>Due Diligence Copilot <span>· UK companies</span></h1>
+  <form class="search" id="form">
+    <input id="q" placeholder="Company name or number, e.g. Sherwood or DEMO0002" autocomplete="off" required minlength="2">
+    <button id="go">Search</button>
+  </form>
+  <div class="banner" id="banner"></div>
+</div></header>
+
+<main class="wrap">
+  <div class="results" id="results"></div>
+  <div id="report"></div>
+</main>
+<footer>Data from the Companies House public register (Crown copyright, OGL v3.0). Risk flags are automated
+  register checks, not credit advice. Always verify before making a decision.</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const gbp = (v) => v == null ? "—" : `<span class="${v < 0 ? "neg" : ""}">${v < 0 ? "−" : ""}£${Math.abs(v).toLocaleString("en-GB")}</span>`;
+
+fetch("/api/health").then(r => r.json()).then(h => {
+  $("banner").textContent = h.demo_mode
+    ? "Demo mode: showing two fictional companies (try 'demo'). Add a Companies House API key to search the real register."
+    : `Searching the live Companies House register · summaries by ${h.llm}`;
+});
+
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("q").value.trim();
+  $("report").innerHTML = "";
+  $("results").innerHTML = '<p class="muted">Searching…</p>';
+  try {
+    const r = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const items = await r.json();
+    $("results").innerHTML = items.length ? items.map(i =>
+      `<button data-n="${esc(i.number)}">${esc(i.name)} <small>· ${esc(i.number)} · ${esc(i.status)} · since ${esc(i.incorporated)}</small></button>`
+    ).join("") : '<p class="muted">No companies found.</p>';
+    document.querySelectorAll(".results button").forEach(b => b.onclick = () => load(b.dataset.n));
+  } catch (err) { $("results").innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+});
+
+async function load(number) {
+  $("results").innerHTML = "";
+  $("report").innerHTML = '<div class="card muted">Pulling the register, filed accounts and running checks…</div>';
+  try {
+    const r = await fetch(`/api/report/${encodeURIComponent(number)}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    render(d);
+  } catch (err) { $("report").innerHTML = `<div class="card err">${esc(err.message)}</div>`; }
+}
+
+function cite(text, sources) {
+  const urls = Object.fromEntries(sources.map(s => [s.id, s.url]));
+  return esc(text).replace(/\[([FS]\d+)\]/g, (m, id) =>
+    id.startsWith("F") ? `<a class="cite" href="#${id}">${id}</a>`
+                       : `<a class="cite" href="${esc(urls[id] || "#")}" target="_blank" rel="noopener">${id}</a>`);
+}
+
+function render(d) {
+  const cls = {"High risk":"r-high","Elevated risk":"r-elev","Some concerns":"r-some"}[d.rating] || "r-ok";
+  const c = d.company;
+  const flags = d.flags.length ? d.flags.map(f => `
+    <div class="flag" id="${esc(f.id)}"><div class="sev sev-${esc(f.severity)}">${esc(f.severity)}</div>
+    <div><strong>${esc(f.title)}</strong> <span class="muted">${esc(f.id)}</span><br>${esc(f.detail)}
+    ${cite(` [${f.source_id}]`, d.sources)}</div></div>`).join("") : '<p class="muted">No flags raised.</p>';
+  const fin = d.financials.length ? `<table><tr><th>Period end</th><th>Turnover</th><th>Profit / loss</th>
+      <th>Net assets</th><th>Cash</th><th>Staff</th></tr>${d.financials.map(x => `<tr><td>${esc(x.period_end)}</td>
+      <td>${gbp(x.turnover)}</td><td>${gbp(x.profit_loss)}</td><td>${gbp(x.net_assets)}</td><td>${gbp(x.cash)}</td>
+      <td>${esc(x.employees ?? "—")}</td></tr>`).join("")}</table>` : '<p class="muted">No machine-readable accounts available.</p>';
+  const narrative = d.narrative.split(/\n+/).filter(Boolean).map(p => `<p>${cite(p, d.sources)}</p>`).join("");
+  $("report").innerHTML = `
+    <div class="card"><div class="top"><div><h2 style="font-size:18px;margin:0">${esc(c.name)}</h2>
+      <div class="muted">${esc(c.number)} · ${esc(c.status)} · incorporated ${esc(c.incorporated)} · ${esc(c.active_officers)} active officer(s)</div></div>
+      <span class="rating ${cls}">${esc(d.rating)}</span></div></div>
+    <div class="card narrative"><h2>Summary</h2>${narrative}
+      <div class="muted">Written by: ${esc(d.meta.writer)}${d.meta.model ? " (" + esc(d.meta.model) + ")" : ""} ·
+      ${esc(d.meta.latency_ms)} ms · $${esc(d.meta.cost_usd)}</div></div>
+    <div class="card"><h2>Risk flags</h2>${flags}</div>
+    <div class="card"><h2>Financials (from filed iXBRL accounts)</h2>${fin}</div>
+    <div class="card"><h2>Sources</h2>${d.sources.map(s => `<div><span class="muted">${esc(s.id)}</span>
+      <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a></div>`).join("")}
+      ${d.warnings.map(w => `<p class="muted">⚠ ${esc(w)}</p>`).join("")}</div>`;
+}
+</script>
+</body>
+</html>
